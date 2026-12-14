@@ -81,7 +81,7 @@ def constraints(key_name: str | None = None, key_hex: str | None = None,
                       f"about {int(round(coverage * 100))}% of the frame height")
     return s
 
-# Views. 'left' and 'right' are the same clip mirrored; generate one of them.
+# Views. Profiles are separate cameras; mirroring swaps anatomical sides.
 #
 # Each view says two things, and they are not the same thing:
 #   vdesc  — which side of the body this is
@@ -143,14 +143,10 @@ PRESETS: dict[str, dict] = {
         "marks": ["迈步", "过渡", "换腿", "归位"],
         "limits": ["legs", "arms", "the lower garment"],
         "beats": [
-            (0.00, "the NEAR foot swings forward in a clear arc, knee lifting "
-                   "high enough to push the hem up, and plants ahead of the far "
-                   "foot; the far foot pushes back so the stride is wide"),
-            (0.25, "both feet gather under the hips and the body rises to the "
-                   "passing pose"),
-            (0.50, "the FAR foot swings forward and plants ahead while the near "
-                   "foot drives back — the legs visibly swap places"),
-            (0.75, "gather and rise, then land back on the opening stance"),
+            (0.00, "the right heel plants forward, left toe trailing; left arm forward"),
+            (0.25, "the left knee passes the supporting right leg, hips rising"),
+            (0.50, "the left heel plants forward, right toe trailing; right arm forward"),
+            (0.75, "the right knee passes the supporting left leg, hips rising"),
         ],
         "close": "The final pose matches the opening pose so the last frame can "
                  "be followed directly by the first.",
@@ -161,14 +157,14 @@ PRESETS: dict[str, dict] = {
         "marks": ["蹬地", "腾空", "换腿", "落地"],
         "limits": ["legs", "arms", "the lower garment"],
         "beats": [
-            (0.00, "the NEAR knee drives up high and the near foot reaches "
-                   "forward, the far leg extended far back, the torso leaning "
+            (0.00, "the right knee drives up high and the right foot reaches "
+                   "forward, the left leg extended far back, the torso leaning "
                    "forward and the body low"),
             (0.25, "both feet leave the ground and the body rises into a short "
                    "airborne passing pose, legs tucked"),
-            (0.50, "the FAR knee drives up and the far foot reaches forward "
-                   "while the near leg kicks back — the legs swap places"),
-            (0.75, "airborne again, then the near foot strikes and absorbs the "
+            (0.50, "the left knee drives up and the left foot reaches forward "
+                   "while the right leg kicks back — the legs swap places"),
+            (0.75, "airborne again, then the right foot strikes and absorbs the "
                    "landing back into the opening stance"),
         ],
         "close": "The final pose matches the opening pose so the last frame can "
@@ -320,8 +316,15 @@ def limit_sentence(limits: list[str]) -> str:
 # makes four independent H3 calls one performance. H3 has no memory between
 # calls — the board is the memory.
 
+BODY_AXES = {
+    "front": "Body right appears screen-left, body left screen-right; forward comes toward camera.",
+    "back": "Body right appears screen-right, body left screen-left; forward recedes from camera.",
+    "right": "The right limbs are nearest, left limbs behind; forward goes screen-right.",
+    "left": "The left limbs are nearest, right limbs behind; forward goes screen-left.",
+}
+
 CONTRACT = ("This clip is one camera pass of a single performance: the beats, "
-            "their timing, the weight and the silhouette are identical in every "
+            "their timing and the supporting limb are identical in every "
             "pass, and each beat time stated here is exact.")
 
 
@@ -385,7 +388,9 @@ def build_prompt(view: str, action: str, subject: str, seconds: float,
         f"The single subject from <Picture 1> — {subject.strip()} —"
     )
     setup += f" The view is {vdesc}: {(anchor or default_anchor).strip().rstrip('.')}."
-    setup += f" {FACING_LOCK[view]}"
+    setup += f" {FACING_LOCK[view]} {BODY_AXES[view]}"
+    if board and board.get("effects"):
+        setup += " Render the solid character alone; the space around it stays flat key color."
 
     if board is not None:
         # The board owns the performance. `describe` is ignored on purpose: a

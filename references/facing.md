@@ -151,7 +151,7 @@ pixels line up.
 
 Secondary checks, printed alongside: `silhouette_iou` (should be *high* — same
 body), `profile_aspect` (a true profile is 0.15–0.60 wide; 0.8 is a
-three-quarter view), `mirror_iou` (left and right must be mirrors, ≥ 0.90).
+three-quarter view), `mirror_iou` (symmetric proxies only, ≥ 0.90).
 
 The bundled mannequin ships with its own receipt: `templates/mannequin/facing_contract.json`
 contains the audit that `mannequin.py` ran at build time.
@@ -191,7 +191,7 @@ cheapest tell — if it disappears mid-clip, the model turned the head around.
 - [ ] the two sides differ in **material**, and the outline is unchanged
 - [ ] the difference is on the **torso** and/or **head**, not a limb
 - [ ] the marker colour is not the chroma key
-- [ ] the side views are profiles (`aspect` 0.15–0.60) and mirror each other
+- [ ] the side views are profiles (`aspect` 0.15–0.60) and preserve any real asymmetry
 - [ ] `--anchor` describes the character's own markers, when it has them
 
 ---

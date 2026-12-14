@@ -86,7 +86,49 @@ def _median(xs: list[float]) -> float:
     return float(xs[len(xs) // 2])
 
 
-def check_view(frame_dir: str, key: tuple[int, int, int]) -> dict:
+def palette(im, mask):
+    """Smoothed foreground colour distribution. Compare each view to its own reference."""
+    from scipy.ndimage import gaussian_filter
+    np = _np()
+    pixels = np.asarray(im.convert("RGB"))[mask]
+    if not len(pixels):
+        return None
+    bins = (pixels[::max(1, len(pixels) // 12000)] // 16).astype(np.int32)
+    hist = np.bincount(bins @ np.array([256, 16, 1]), minlength=4096)
+    return gaussian_filter((hist / hist.sum()).reshape(16, 16, 16), 1.0)
+
+
+def rhythm_notes(rows: dict) -> list[str]:
+    """Suggest likely offsets only. Never warp poses based on motion energy alone."""
+    np = _np()
+    notes = []
+    base = None
+    for view, row in rows.items():
+        curve = np.asarray(row.get("motion", []))
+        if len(curve) < 15 or curve.std() < 0.003:
+            continue
+        curve = np.convolve(curve, [0.25, 0.5, 0.25], mode="valid")
+        if base is None:
+            base, reference = curve, view
+            continue
+        if len(base) != len(curve):
+            continue
+        limit = len(base) // 4
+        scores = {}
+        for lag in range(-limit, limit + 1):
+            a = base[max(0, -lag):len(base) - max(0, lag)]
+            b = curve[max(0, lag):len(curve) - max(0, -lag)]
+            if a.std() and b.std():
+                scores[lag] = float(np.corrcoef(a, b)[0, 1])
+        if 0 in scores:
+            lag = max(scores, key=scores.get)
+            if abs(lag) >= 3 and scores[lag] > 0.75 and scores[lag] > scores[0] + 0.25:
+                notes.append(f"{view}: motion energy offset {lag:+d} frames vs {reference}; "
+                             "check corresponding poses before picking")
+    return notes
+
+
+def check_view(frame_dir: str, key: tuple[int, int, int], ref=None, loop=False) -> dict:
     from PIL import Image
 
     np = _np()
@@ -102,14 +144,32 @@ def check_view(frame_dir: str, key: tuple[int, int, int]) -> dict:
     empty: list[str] = []
     dark: list[str] = []
 
+    target = None
+    if ref:
+        with Image.open(ref) as original:
+            target = palette(original, pr.fg_mask(original))
+    drift, motion = {}, []
+    first = prev = None
+    sizes = set()
     for p in files:
-        im = Image.open(p)
+        with Image.open(p) as source:
+            im = source.convert("RGB")
+        sizes.add(im.size)
         m = _fg(im, key)
         ys, xs = np.nonzero(m)
         name = os.path.basename(p)
+        # Low resolution keeps the motion signal less sensitive to compression noise.
+        tiny = np.asarray(im.resize((96, 96), Image.BOX), dtype=np.float32)
+        if first is None:
+            first = tiny
+        else:
+            motion.append(round(float(np.abs(tiny - prev).mean() / 255), 5))
+        prev = tiny
         if len(ys) < 40:
             empty.append(name)
             continue
+        if target is not None:
+            drift[name] = round(float(np.abs(palette(im, m) - target).sum() / 2), 3)
         heights.append(int(ys.max() - ys.min() + 1))
         widths.append(int(xs.max() - xs.min() + 1))
 
@@ -136,6 +196,16 @@ def check_view(frame_dir: str, key: tuple[int, int, int]) -> dict:
 
     hard: list[str] = []
     warn: list[str] = []
+    if len(sizes) > 1:
+        hard.append("frame dimensions change within the clip")
+    if drift:
+        suspect = [n for n, value in drift.items() if value > 0.40]
+        if suspect:
+            warn.append(f"palette differs from this view's reference in {len(suspect)} frames "
+                        f"(worst: {max(drift, key=drift.get)}); check costume and FX")
+    seam = round(float(np.abs(first - prev).mean() / 255), 5) if loop else None
+    if loop and seam > max(0.012, 3 * _median(motion)):
+        warn.append(f"loop seam change {seam:.3f} exceeds normal frame-to-frame change")
     if len(edge_hits) >= max(2, int(0.10 * len(files))):
         hard.append(f"{len(edge_hits)}/{len(files)} frames clipped at the border "
                     f"(longest run {max(r for _, r in edge_hits)} px)")
@@ -163,6 +233,7 @@ def check_view(frame_dir: str, key: tuple[int, int, int]) -> dict:
 
     return {
         "dir": frame_dir, "frames": len(files),
+        "palette_tv": drift, "motion": motion, "loop_change": seam,
         "edge": [n for n, _ in edge_hits], "edge_ratio": ratio,
         "height_min": min(heights) if heights else 0,
         "height_max": max(heights) if heights else 0,
@@ -174,7 +245,7 @@ def check_view(frame_dir: str, key: tuple[int, int, int]) -> dict:
 
 
 def report_frames(frames_dir: str, key: tuple[int, int, int],
-                  views: list[str]) -> tuple[dict, list[str], list[str]]:
+                  views: list[str], expected=None, refs=None, loop=False) -> tuple[dict, list[str], list[str]]:
     dirs = []
     for v in views:
         d = os.path.join(frames_dir, v)
@@ -186,8 +257,13 @@ def report_frames(frames_dir: str, key: tuple[int, int, int],
         raise SystemExit(f"no frames under {frames_dir}")
 
     results, hard, warn = {}, [], []
+    if expected is not None:
+        for v in sorted(set(views) - {v for v, _ in dirs}):
+            hard.append(f"{v}: missing render")
     for v, d in dirs:
-        r = check_view(d, key)
+        r = check_view(d, key, (refs or {}).get(v), loop)
+        if expected is not None and r["frames"] != expected:
+            hard.append(f"{v}: expected {expected} frames, found {r['frames']}")
         results[v] = r
         print(f"\n{v}")
         if r.get("error"):
@@ -205,6 +281,7 @@ def report_frames(frames_dir: str, key: tuple[int, int, int],
         for msg in r["warn"]:
             print(f"  note          {msg}")
             warn.append(f"{v}: {msg}")
+    warn.extend(rhythm_notes(results))
     return results, hard, warn
 
 
@@ -244,11 +321,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("mode", choices=["views", "frames"])
     ap.add_argument("dir")
     ap.add_argument("--key", default="auto", help="auto | green | magenta | #RRGGBB")
-    ap.add_argument("--views", default=",".join(VIEWS), help="comma list (frames mode)")
+    ap.add_argument("--views", help="comma list (frames mode)")
     ap.add_argument("--action", default="", help="only used in the printed hints")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
+    manifest = {}
+    path = os.path.join(a.dir, "manifest.json")
+    if a.mode == "frames" and os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    if a.key == "auto" and manifest.get("key"):
+        a.key = manifest["key"]
     key = key_rgb(a.key)
     if a.key == "auto":
         found = [os.path.join(a.dir, f"{v}.png") for v in VIEWS]
@@ -269,7 +353,19 @@ def main(argv: list[str] | None = None) -> int:
                 "costume under a green key gets eaten",
         }
     else:
-        res, hard, warn = report_frames(a.dir, key, [v.strip() for v in a.views.split(",") if v.strip()])
+        views = ([v.strip() for v in a.views.split(",") if v.strip()] if a.views else
+                 manifest.get("requested") or list(manifest.get("views") or VIEWS))
+        refs = {v: os.path.join(a.dir, "_ref", v + ".png") for v in VIEWS}
+        expected = manifest.get("frames")
+        res, hard, warn = report_frames(a.dir, key, views,
+            expected=expected if isinstance(expected, int) else None,
+            refs={v: p for v, p in refs.items() if os.path.isfile(p)}, loop=manifest.get("loop"))
+        from generate import cross_view_notes
+        errors, notes = cross_view_notes(res)
+        hard.extend(errors)
+        warn.extend(notes)
+        for msg in warn:
+            print(f"  note  {msg}")
         hints = {
             "clipped at the border":
                 "re-render with a smaller --coverage (0.42) — H3 inherits the "

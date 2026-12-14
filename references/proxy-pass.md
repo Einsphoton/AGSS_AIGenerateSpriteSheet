@@ -152,7 +152,7 @@ costume details if the subject line is vague. `--limits` overrides the board for
 this pass only; prefer editing `limits` in the board, where both passes read it.
 
 The character pass is *the* pass. From here it is the normal pipeline: QC (step
-3b, including the cross-view scale gate), mirror, manifest, studio.
+3b, including the cross-view scale gate), beat review, manifest, studio.
 
 ## 4. Still the studio
 

@@ -602,13 +602,18 @@
     </div>
 
     <div class="sec">
-      <h4>步态相位 <em>四方向同拍</em></h4>
+      <h4>时间基准 <em>四方向同拍</em></h4>
+      <div class="row"><select id="timing" style="flex:1">
+        <option value="gait">步态周期 · 走路 / 跑步</option>
+        <option value="cycle">全片循环 · 待机 / 环绕</option>
+        <option value="clip">全片时间 · 单次动作 / 施法</option>
+      </select></div>
       <table class="ctab" id="gtab"></table>
       <div class="split2" style="margin-top:7px">
         <button class="btn" id="btnAlignPhase">自动对齐</button>
         <button class="btn" id="btnResetPhase">清零</button>
       </div>
-      <div class="note">「接触」= 这一步真正落地的那一帧（身体最低点）。四方向都从接触帧起步，播起来才在同一拍上。<br>▶ 平移一步（换脚），› 微调一帧。</div>
+      <div class="note" id="gaitHelp">「接触」= 这一步真正落地的那一帧（身体最低点）。四方向都从接触帧起步，播起来才在同一拍上。<br>▶ 平移一步（换脚），› 微调一帧。</div>
     </div>
 
     <div class="sec">
@@ -638,7 +643,7 @@
       </div>
       <div class="row"><label>偏移 X</label><input type="range" id="offX" min="-60" max="60" step="1" value="0"><span class="val" id="offXV">0</span></div>
       <div class="row"><label>偏移 Y</label><input type="range" id="offY" min="-60" max="60" step="1" value="0"><span class="val" id="offYV">0</span></div>
-      <div class="row"><label>边距</label><input type="range" id="pad" min="0" max="16" step="1" value="3"><span class="val" id="padV">3</span></div>
+      <div class="row"><label>边距</label><input type="range" id="pad" min="0" max="128" step="1" value="3"><span class="val" id="padV">3</span></div>
     </div>
 
     <div class="sec">
@@ -848,7 +853,7 @@ const DIRS = [
 ];
 
 const P = {
-  count: 12, mult: 4,
+  timing: 'gait', count: 12, mult: 4,
   tStart: 0, tEnd: 100,
   key: [35, 233, 20],
   tol: 42, soft: 32, despill: 65, erode: 1,
@@ -919,6 +924,8 @@ function frameAtSlot(t, i) {
 }
 /* 某方向整步之内，候选序号 idx 处在什么位置 u∈[0,1) */
 function uOf(t, idx) {
+  if (P.timing === 'cycle') return idx / Math.max(1, t.frames.length);
+  if (P.timing === 'clip') return Math.min(1, idx / Math.max(1, t.frames.length - 1));
   const g = t.gait || {};
   const S = effStride(t);
   if (!(S > 0)) return 0;
@@ -927,6 +934,8 @@ function uOf(t, idx) {
 }
 /* 把 u 换算成另一方向的候选序号 */
 function idxAtU(t, u) {
+  if (P.timing === 'cycle') return wrapIdx(Math.round(u * t.frames.length), t.frames.length);
+  if (P.timing === 'clip') return Math.round(Math.min(1, Math.max(0, u)) * Math.max(0, t.frames.length - 1));
   const g = t.gait || {};
   return wrapIdx(Math.round((g.contact || 0) + u * effStride(t)), t.frames.length);
 }
@@ -1647,9 +1656,9 @@ async function buildAll(opts) {
    u = k/n 取样，每个方向都恰好覆盖自己的一整个步。 */
 function fillRow(t, n) {
   const out = [];
-  const g = t.gait || {};
   for (let k = 0; k < n; k++) {
-    out.push(wrapIdx(Math.round((g.contact || 0) + (k / n) * effStride(t)), t.frames.length));
+    const u = P.timing === 'clip' ? k / Math.max(1, n - 1) : k / n;
+    out.push(idxAtU(t, u));
   }
   seqs[t.id] = out;
 }
@@ -2476,6 +2485,16 @@ function renderConsistency() {
     return;
   }
 
+  if (P.timing !== 'gait') {
+    const equal = new Set(src.map(t => lenOf(t.id))).size === 1;
+    const ok = equal && src.length === 4 && tLen() > 0;
+    tb.innerHTML = '<tr><th>方向</th><th>候选</th><th>已选</th></tr>' + src.map(t =>
+      `<tr><td>${t.label}</td><td>${t.frames.length}</td><td>${lenOf(t.id)}</td></tr>`).join('');
+    vd.className = 'verdict' + (ok ? '' : ' warn');
+    vd.textContent = equal ? '全片按进度等分。检查各方向同一槽是否为同一动作。' : '各方向槽数不同，请先对齐再合成特效。';
+    setBadge(`${src.length}/4 方向 · 全片时间`, ok ? '' : 'warn');
+    return;
+  }
   // 「步数」这一列是关键：stride（一个整步跨多少候选帧）如果大于候选池，
   // 说明这段素材连一个完整步都没走完，做循环必然在中途跳变。
   // 之前这套判断完全靠肉眼，用户只能感觉「步调不统一」却说不出为什么。
@@ -2540,6 +2559,15 @@ function renderConsistency() {
 function renderGait() {
   const src = live();
   const tb = $('#gtab');
+  $('#gaitHelp').hidden = P.timing !== 'gait';
+  if (P.timing === 'cycle') {
+    tb.innerHTML = '<tr><td>全片作为一个周期，不重复循环终点。</td></tr>';
+    return;
+  }
+  if (P.timing === 'clip') {
+    tb.innerHTML = '<tr><td>保留起始和收尾，按全片进度联动，不按脚步循环。</td></tr>';
+    return;
+  }
   if (!src.length) {
     tb.innerHTML = '<tr><td colspan="4" style="color:#4f5869">—</td></tr>';
     return;
@@ -3292,6 +3320,16 @@ async function loadMedia(dirId, folder, names) {
 
 async function loadQuadDemo() {
   setBusy(true);
+  if (FRAME_BASE) {
+    try {
+      const response = await fetch(`${FRAME_BASE.replace(/\/$/, '')}/manifest.json`);
+      const run = response.ok ? await response.json() : {};
+      if (run.action) P.timing = ['walk', 'run'].includes(run.action) ? 'gait' : run.loop ? 'cycle' : 'clip';
+      if (!QS.has('key') && /^#[0-9a-f]{6}$/i.test(run.key || '')) {
+        P.key = [1, 3, 5].map(i => parseInt(run.key.slice(i, i + 2), 16));
+      }
+    } catch (_) { /* A hand-made folder may not have a render manifest. */ }
+  }
   try {
     let ok = 0;
     const missing = [];
@@ -3412,10 +3450,20 @@ function buildSheet() {
       ctx.drawImage(f.canvas, dx, dy, f.w * sc, f.h * sc);
       frames.push({ x:dx, y:dy, w:f.w*sc, h:f.h*sc, duration: Math.round(1000 / P.fps) });
     });
-    atlas.animations[r.dir] = { label:r.label, frames };
+    const track = tOf(r.dir);
+    const row = { label:r.label, frames };
+    if (['footlock', 'frame', 'footy'].includes(P.align)) {
+      // Cell-local floor pivot (export pixels), independent of any later FX.
+      row.origin = [track.tx + G.pad + Math.round(P.offX), track.ty + G.pad + Math.round(P.offY)]
+        .map(value => Math.round(value * sc));
+      row.bodyHeight = refOf(track.scaled) * sc;
+    }
+    atlas.animations[r.dir] = row;
     rowIdx += Math.ceil(r.frames.length / cols);
   }
 
+  atlas.meta.image = P.merge ? `${P.fname}_sheet.png` : `${P.fname}_${rows[0].dir}.png`;
+  atlas.meta.timing = P.timing;
   return {
     canvas: cv, atlas, W, H, cols, rowCount, cellW, cellH, sc, rows,
     name: P.merge ? `${P.fname}_sheet.png` : `${P.fname}_${rows[0].dir}.png`,
@@ -3855,6 +3903,7 @@ async function restoreProject(buf) {
 
     /* 2. 参数（只认 P 里已有的键，存档里多出来的字段不会污染状态） */
     const par = cfg.params || {};
+    P.timing = 'gait';  // old archives
     for (const k of Object.keys(P)) if (k in par) P[k] = par[k];
     if (!Array.isArray(P.key) || P.key.length !== 3) P.key = [35, 233, 20];
     P.key = P.key.map(v => Math.max(0, Math.min(255, Number(v) | 0)));
@@ -4063,6 +4112,7 @@ function syncUI() {
   $('#scale').value = P.scale;
   $('#merge').checked = P.merge;
   $('#fname').value = P.fname;
+  $('#timing').value = P.timing;
   $('#mirror').checked = P.mirrorRight;
   $('#btnGrid4').classList.toggle('on', P.grid4);
   const lk = $('#link'); if (lk) lk.checked = P.link;
@@ -4191,6 +4241,11 @@ function bind() {
   $('#btnAlignPhase').onclick = autoAlignPhase;
   $('#btnResetPhase').onclick = resetPhase;
 
+  $('#timing').onchange = e => {
+    P.timing = e.target.value;
+    renderAll();
+    toast('保留已选帧；用「依次填满」重新取样，或点「自动对齐」同步其它方向');
+  };
   $('#mirror').onchange = e => {
     const on = e.target.checked;
     const L = tOf('left'), R = tOf('right');

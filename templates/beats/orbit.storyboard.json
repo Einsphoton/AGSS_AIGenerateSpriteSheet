@@ -1,0 +1,18 @@
+{
+  "action": "orbit", "kind": "loop", "frames": 56, "seed": 808080,
+  "subject": "a small wooden mannequin with dark articulated joints and a leather back panel",
+  "views": {"front": {}, "back": {}, "right": {}, "left": {}},
+  "limits": ["chest", "shoulders"],
+  "beats": [
+    {"frac": 0, "mark": "起势", "motion": "both feet stay planted, arms relaxed, chest low"},
+    {"frac": 0.5, "mark": "吸气", "motion": "chest rises gently, shoulders lift slightly"},
+    {"frac": 0.8, "mark": "呼气", "motion": "shoulders settle as the chest lowers"}
+  ],
+  "close": "The final pose matches the opening pose.",
+  "effects": [{
+    "color": "#42E5F9", "radius": 0.043, "trail": 0.14,
+    "path": [[0,0,0.41,0.52], [0.125,0.29,0.29,0.59], [0.25,0.41,0,0.62],
+             [0.375,0.29,-0.29,0.59], [0.5,0,-0.41,0.52], [0.625,-0.29,-0.29,0.45],
+             [0.75,-0.41,0,0.42], [0.875,-0.29,0.29,0.45], [1,0,0.41,0.52]]
+  }]
+}

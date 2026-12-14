@@ -161,7 +161,7 @@ limits: arms, torso
 
 ## Multi-view notes
 
-- Render **front, back, and one side**. Mirror the side.
+- Render both real profiles by default. Only mirror fully symmetric actions and designs.
 - The side view is the hardest: a character with props close to the body will
   read ambiguously. Check the reference first (see `pitfalls.md#first-frame-dominance`).
 - If a view consistently produces a worse clip for a given action (common with

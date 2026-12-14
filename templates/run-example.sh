@@ -76,10 +76,8 @@ python "$SKILL/scripts/generate.py" \
   --out "$PROJ/frames/$ACTION" \
   --storyboard "$BOARD"
 
-echo "== 6/8 mirror + manifests"
-if [ -d "$PROJ/frames/$ACTION/right" ]; then
-  python "$SKILL/scripts/mirror.py" "$PROJ/frames/$ACTION/right" "$PROJ/frames/$ACTION/left"
-fi
+echo "== 6/8 local review + manifests (preserve real profiles)"
+python "$SKILL/scripts/review.py" "$PROJ/frames/$ACTION"
 python "$SKILL/scripts/manifest.py" "$PROJ/frames/$ACTION" --dirs front,back,left,right
 
 echo "== 7/8 studio (the user keys and picks here — do not export for them)"

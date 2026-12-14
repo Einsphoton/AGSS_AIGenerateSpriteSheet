@@ -46,12 +46,12 @@ and in what order, which is the only thing that makes four renders one animation
  ],
  "beats": [
   {"frac": 0.00, "mark": "迈步",
-   "motion": "the near foot swings forward in a clear arc, knee lifting high enough to push the hem up, and plants ahead of the far foot; the far foot pushes back so the stride is wide"},
+   "motion": "the right foot swings forward in a clear arc, knee lifting high enough to push the hem up, and plants ahead of the left foot; the left foot pushes back so the stride is wide"},
   {"frac": 0.25, "mark": "过渡",
    "motion": "both feet gather under the hips and the body rises to the passing pose",
    "see": {"right": "the front leg straightens under the hip while the back leg lifts behind it"}},
   {"frac": 0.50, "mark": "换腿",
-   "motion": "the far foot swings forward and plants ahead while the near foot drives back — the legs visibly swap places"},
+   "motion": "the left foot swings forward and plants ahead while the right foot drives back — the legs visibly swap places"},
   {"frac": 0.75, "mark": "归位",
    "motion": "gather and rise, then land back on the opening stance"}
  ],
@@ -59,7 +59,7 @@ and in what order, which is the only thing that makes four renders one animation
  "views": {
   "front": {"anchor": "the red chest emblem, both shoulder guards and the face under the plume"},
   "back":  {"anchor": "the long red cape hanging over the whole back and the plume from behind"},
-  "right": {}
+  "right": {}, "left": {}
  },
  "renders": []
 }
@@ -176,7 +176,7 @@ means the render will probably work but the reason it might not is known.
 | `subject contains a negation` | "no cape" | describe the positive: "a short cape over the shoulders" |
 | `a loop needs a close sentence` | `kind: loop` without a seal | add "the final pose matches the opening pose" |
 | `a death does not loop` | `kind: death` with a close sentence | drop `close`, or use `one-shot` |
-| `left and right declared` | two renders for one direction | declare `right` only; `mirror.py` makes `left` |
+| `single profile` | mirroring swaps anatomical sides | add the other profile for asymmetric designs and actions |
 | `frames N is not on H3's grid` | 60, 48, 100 … | harmless: it is loaded as the next valid value, and the beat times follow |
 | `coverage 0.9 is outside 0.34–0.70` | figure too big (arc gets cropped) or too small (loses pixels) | `0.42`–`0.48` for arc actions, `0.55`–`0.60` otherwise |
 

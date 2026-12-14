@@ -2,10 +2,10 @@
 name: pixel-sprite-sheet
 display_name: 像素角色 Sprite Sheet 生产线
 display_name_en: Pixel Sprite Sheet Pipeline
-description_zh: 从一张角色四视图生成像素游戏角色动画 Sprite Sheet。流程固定为「先写分镜脚本，再渲染」：storyboard.py 把这次动画的节拍、每个节拍的精确秒数、每个方向应该看到的证据、以及必须四个方向共用的 seed / 帧数 / 键色 / coverage / limits / subject 写进一个 JSON，generate.py 只读这一份文件——所以正面、背面、侧面是同一次表演的三个机位，而不是三段各自发挥的动画。之后负责切图 → 参考图补白与幕布 → MiniMax H3 图生视频（ComfyUI）→ 帧级质检（边缘裁切/空帧/幕布）+ 跨方向一致性（比例是否一致、帧数是否一致）→ Sprite Sheet Studio 抠图与逐帧挑拣 → 导出 PNG + Atlas；每次渲染归档到 videos/ 带版本号。全程**不询问效果**：质检不过就自动重渲一次（更小 coverage + 新版本号）再继续，用户觉得不行会自己重跑。路线选择（①直接渲染角色 / ②先人偶代理再换角色）只在开头问一次，用户说过"直接做"就直接按参考图复杂度自动选。渲染前做朝向审计（check_facing.py）：参考图正面和背面若是同一张图，视频模型会分不清朝向、动画中途转身。路线②的人偶默认**空手**——道具会被角色那一遍继承（templates/mannequin/weapons/ 带 sword / dual-sword / staff / bow 变体）。当用户要求"把角色做成 sprite sheet / 走路循环 / 动画帧序列 / 2D 游戏角色动画 / 背面动画朝向不对 / 分镜脚本"时使用。
-description_en: Generate pixel-game character animation sprite sheets from a 4-view character reference. A storyboard script (beats with exact seconds, per-view evidence, and one shared seed/frames/key/coverage/limits/subject) is written first and every direction is rendered from that one file, so front/back/side are three camera passes of one performance instead of three unrelated clips; then split → facing audit → reference prep → MiniMax H3 image-to-video (ComfyUI) → per-view QC plus a cross-view consistency gate (scale and frame count must agree) → chroma key → frame picking → PNG + atlas, with every render archived under a version number in videos/ and an automatic single re-render when QC fails (no mid-run approval questions). Use when asked to turn a character into a sprite sheet, walk cycle, or 2D game animation frames, or when a storyboard/beat sheet is wanted before rendering.
-description: Generate pixel-game character animation sprite sheets from a 4-view character reference. Two phases, in this order — (1) write the storyboard — one JSON holding the beats with exact seconds, what each direction must show at each beat, and the parameters every view shares (seed, frames, key, coverage, limits, subject); (2) render all directions from that file, so character, motion and rhythm cannot drift between front/back/side. Then MiniMax H3 (ComfyUI) → per-view frame QC plus a cross-view scale/frame-count gate → chroma key → Sprite Sheet Studio → PNG + atlas, with versioned clips in videos/. Never stops to ask whether the motion looks right — a hard QC failure triggers one automatic re-render (smaller coverage, new version) and the run continues; the user re-runs the skill if they disagree. The A/B route (direct character vs. mannequin proxy first) is the only question asked, and it is auto-decided when the user has said "just do it". The bundled proxy has empty hands on purpose — an inherited prop is worse than a missing one. Runs a facing audit (check_facing.py — front and back must differ in material or the video model loses the orientation) before spending renders.
-version: 1.8.0
+description_zh: 用四视图和分镜制作像素角色序列帧，检查朝向、角色外观、动作节拍与特效遮挡，支持可选的 OpenAI 看图审查、MiniMax H3 本地渲染和 Sprite Sheet Studio 挑帧导出。
+description_en: Create pixel character sprite sheets with four-view storyboards, local H3 rendering, reference and timing checks, optional OpenAI visual review, Studio frame selection and projected effects.
+description: Use for pixel sprite sheets, walk cycles, four-direction character animations, storyboard planning and diagnosing inconsistent poses, character identity or effect placement. 从角色四视图制作像素序列帧，优化多方向一致性、特效跟手与前后遮挡。Write one storyboard first, audit references, render via MiniMax H3 on ComfyUI, compare matching beats, then pick in Sprite Sheet Studio and export PNG + atlas. Keep real left and right views for asymmetric characters. Project effects after picking. OpenAI image review is opt-in.
+version: 1.9.0
 ---
 
 # Pixel Sprite Sheet Pipeline
@@ -14,8 +14,8 @@ Turn a character reference sheet into an engine-ready animation sprite sheet,
 driven by a plain-language description of the animation.
 
 ```
-分镜脚本 → check_facing → split_views → prep_ref → generate (H3) → qc + 跨方向 → studio (key+pick) → PNG + atlas
-storyboard.py  朝向审计     四方向 PNG  → 补白·幕布 → 帧序列/videos →   边缘/比例质检   → 抠图·挑帧    → 导出
+分镜脚本 → split_views → check_facing → prep_ref → generate (H3) → qc + 跨方向 → studio (key+pick) → PNG + atlas
+storyboard.py  四方向 PNG   朝向审计  → 补白·幕布 → 帧序列/videos →   边缘/比例质检   → 抠图·挑帧    → 导出
 ```
 
 Two rules shape everything below, and both are about not wasting an eight-minute
@@ -27,7 +27,7 @@ batch:
    three camera passes of one performance — not three unrelated clips that
    happen to feature the same character.
 2. **No mid-run approval.** Nobody is asked "动作对不对？" between the render and
-   the picking. QC decides, one automatic re-render happens if a structural
+   the picking. QC decides, one automatic re-render happens if the border
    check fails, and the run continues to the studio. If the result is wrong, the
    user re-runs the skill — a question costs them a round trip, the re-run costs
    them one command.
@@ -368,8 +368,7 @@ timing, weight and silhouette are identical to the other passes, and that each
 beat time is exact. **The claims are then checked**, not trusted: `qc.py` gates
 each view on its own, and `generate.py` adds a cross-view gate that fails the
 batch when the four directions disagree on the character's size by more than 18%
-(they cannot share one cell size) or notes a spread over 8% and mismatched frame
-counts. A fail verdict is recorded in the board's `renders` table, so the next
+(they cannot share one cell size) or frame counts differ. A spread over 8% is a warning. A fail verdict is recorded in the board's `renders` table, so the next
 run can see what went wrong instead of re-guessing.
 
 Rhythm cannot be measured from a still — that part is the board's job (same
@@ -475,14 +474,16 @@ Do not loop. One retry, then deliver with the failure named in one line — the
 user re-runs the skill if they want another pass, and `renders` in the board
 tells them (and the next run) exactly what was tried.
 
-### 4. Mirror the side view
+### 4. Compare the same beats, preserve real profiles
 
-Never render both sides — mirror one. The two directions then share every
-pixel of jitter, so they cannot desync.
-
-```bash
-python $SKILL/scripts/mirror.py $PROJ/frames/walk/right $PROJ/frames/walk/left
-```
+Read [consistency.md](references/consistency.md) for reference review, timing and FX.
+Write common motion in anatomical right/left; put near/far cues in `see` only.
+Inspect `qc.json` and run `python $SKILL/scripts/review.py $PROJ/frames/walk` locally.
+Only use paid `--openai` when the user authorizes sending the comparison image and
+storyboard details. Review its suggested identity draft before using it. Preserve
+real left and right frames; only mirror when appearance, motion and FX are symmetric.
+Use Studio's full-clip mode for one-shots instead of inferring stride. For `effects`,
+render the character alone, then use `spatial_fx.py` on the user's exported PNG + atlas.
 
 ### 5. Write manifests
 
@@ -630,7 +631,7 @@ and says so. 56 is a good default: two full walk strides at 24 fps.
 - **Never spend a batch on a board that fails `check`.** A beat at 0.2 after one
   at 0.5, two actions in one beat, a `TODO` in the subject — `check` finds them
   for free, `generate.py` refuses to submit them.
-- Render **one** side view and mirror it.
+- Preserve both real profiles for asymmetric characters, actions and effects.
 - Start at 39 or 56 frames. More frames = more candidates, not better motion.
 - Route B doubles the render count. Pay for it only when the character is busy
   enough that a direct render is hard to judge — and settle the motion on the

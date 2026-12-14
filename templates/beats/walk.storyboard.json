@@ -3,7 +3,7 @@
  "action": "walk",
  "label": "走路循环",
  "kind": "loop",
- "note": "散步速度，两步一个循环，手空着",
+ "note": "散步速度，两步一个循环，右脚先落地",
  "subject": "a chibi armored warrior with a red horsehair plume and a long red cape, one silver broadsword",
  "fps": 24,
  "frames": 56,
@@ -20,7 +20,7 @@
  "invariants": [
   "identical proportions, colors and costume details in every frame",
   "the camera is locked off for the whole clip",
-  "the weight stays over the feet and a planted foot never slides",
+  "a planted foot stays fixed on the ground until lift-off",
   "every beat lands at its stated second, in every direction",
   "the sword stays in the right hand at the same angle throughout"
  ],
@@ -28,22 +28,22 @@
   {
    "frac": 0.0,
    "mark": "迈步",
-   "motion": "the NEAR foot swings forward in a clear arc, knee lifting high enough to push the hem up, and plants ahead of the far foot; the far foot pushes back so the stride is wide."
+   "motion": "the right heel plants forward, left toe trailing; left arm forward."
   },
   {
    "frac": 0.25,
    "mark": "过渡",
-   "motion": "both feet gather under the hips and the body rises to the passing pose."
+   "motion": "the left knee passes the supporting right leg, hips rising."
   },
   {
    "frac": 0.5,
    "mark": "换腿",
-   "motion": "the FAR foot swings forward and plants ahead while the near foot drives back — the legs visibly swap places."
+   "motion": "the left heel plants forward, right toe trailing; right arm forward."
   },
   {
    "frac": 0.75,
    "mark": "归位",
-   "motion": "gather and rise, then land back on the opening stance."
+   "motion": "the right knee passes the supporting left leg, hips rising."
   }
  ],
  "close": "The final pose matches the opening pose so the last frame can be followed directly by the first.",
@@ -54,7 +54,8 @@
   "back": {
    "anchor": "the long red cape hanging over the whole back and the plume from behind"
   },
-  "right": {}
+  "right": {},
+  "left": {}
  },
  "renders": [],
  "seconds": 2.3333

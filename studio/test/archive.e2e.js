@@ -78,7 +78,7 @@ const SNAP = `JSON.stringify({
   seqs: window.__seq(),
   tracks: window.__tracks.map(t => ({ id:t.id, frames:t.frames.length, kind:t.srcKind,
                                       extras:(t.extras||[]).length, name:t.srcName||'' })),
-  p: { count:__P.count, tol:__P.tol, soft:__P.soft, desc:__P.despill, erode:__P.erode,
+  p: { timing:__P.timing, count:__P.count, tol:__P.tol, soft:__P.soft, desc:__P.despill, erode:__P.erode,
        key:__P.key, pxMode:__P.pxMode, align:__P.align, palette:__P.palette, norm:__P.norm,
        fname:__P.fname, scale:__P.scale, merge:__P.merge, fps:__P.fps,
        tStart:__P.tStart, tEnd:__P.tEnd, mult:__P.mult, cols:__P.cols, gap:__P.gap },
@@ -146,6 +146,19 @@ const HASH = `(async () => {
     await prepare();
     await waitFor(name + ' 就绪', ready);
 
+    if (name === 'images' && process.env.CHECK_CLIP === '1') {
+      const good = await cdp.eval(`(() => {
+        const sh = window.__buildSheet();
+        return __P.timing === 'clip' && __P.key.join() === '255,0,255' &&
+          __tracks.every(t => {
+            const seq = __seq()[t.id];
+            const row = sh.atlas.animations[t.id];
+            return seq[0] === 0 && seq.at(-1) === t.frames.length - 1 &&
+              row.origin.every(Number.isFinite) && row.bodyHeight > 0;
+          });
+      })()`);
+      if (!good) throw new Error('全片时间轴、键色或导出锚点不正确');
+    }
     const before = JSON.parse(await cdp.eval(SNAP));
     const h1 = await cdp.eval(HASH);
     console.log('  素材:', before.tracks.map(t => `${t.id}:${t.kind}/${t.frames}`).join(' | '));
@@ -201,7 +214,8 @@ const HASH = `(async () => {
       if (!ok) bad++;
       console.log(`  ${ok ? 'OK  ' : 'FAIL'} ${label}` + (ok ? '' : `\n       before=${a}\n       after =${b}`));
     }
-    if (!process.env.KEEP_ZIP) { fs.unlinkSync(zp); fs.rmSync(path.join(ROOT, HANDBACK), { force: true }); }
+    fs.unlinkSync(zp);  // 同一分钟的多个场景会下载同名文件，仅保留服务目录的回传副本
+    if (!process.env.KEEP_ZIP) fs.rmSync(path.join(ROOT, HANDBACK), { force: true });
     return bad === 0;
   };
 

@@ -1,12 +1,20 @@
 # AIGenerateSpriteSheet
 
+**四向一致性更新 · [中文使用说明与可运行示例](references/consistency.md)**
+
+New storyboards use four actual views by default (one extra H3 pass vs. three).
+`review.py` builds local reference/beat comparisons; optional `--openai` adds GPT-6.3 Astra
+appearance drafting and visual review. Studio separates gait, one-shot and full-cycle timing.
+`spatial_fx.py` projects one body-local effect path into all views after picking, with optional
+hand pins and independent foreground/background layers. H3 remains the renderer.
+
 Turn **one character reference sheet** into an **engine-ready pixel animation sprite sheet**,
 driven by a plain-language description of the animation.
 
 ```
                     ┌── storyboard.json ──┐   一拍四机位的唯一真源：节拍/秒数/各方向证据/共用 seed
                     ↓                     ↓
-4-view image → 分镜脚本 → check_facing → split_views → prep_ref → generate (H3) → qc+跨方向 → studio → PNG + atlas
+4-view image → 分镜脚本 → split_views → check_facing → prep_ref → generate (H3) → qc+跨方向 → studio → PNG + atlas
    切图                  朝向审计        四方向参考帧   补白·幕布   帧序列/videos   边缘/比例质检   抠图·挑帧·导出
                                                               ↓
                                                     videos/<action>_vNN_<view>.mp4   ← 每次渲染留档，带版本号
@@ -14,7 +22,7 @@ driven by a plain-language description of the animation.
 
 You give it a 4-view character sheet (front / back / side) and one sentence —
 "走路" / "跑步" / "攻击一次" / anything — and it runs the whole chain:
-**storyboard** → facing audit → split → reference prep → MiniMax H3
+**storyboard** → split → facing audit → reference prep → MiniMax H3
 image-to-video → chroma key → frame QC → frame picking → PNG + atlas JSON.
 
 Two things it deliberately does not do: render before the script exists, and stop
@@ -35,12 +43,12 @@ So the animation is written down once, as `beats/<action>.storyboard.json`:
  "subject": "a chibi armored warrior with a red plume and a long red cape",
  "limits": ["legs", "arms", "torso", "cape", "plume"],
  "beats": [
-   {"frac": 0.00, "mark": "迈步", "motion": "the near foot swings forward ... plants ahead of the far foot"},
+   {"frac": 0.00, "mark": "迈步", "motion": "the right heel plants forward, left toe trailing"},
    {"frac": 0.25, "mark": "过渡", "motion": "both feet gather under the hips ...",
     "see": {"right": "the front leg straightens under the hip while the back leg lifts behind it"}}],
  "close": "The final pose matches the opening pose so the last frame can be followed by the first.",
  "views": {"front": {"anchor": "the red chest emblem and the face under the plume"},
-           "back":  {"anchor": "the long red cape over the whole back"}, "right": {}},
+           "back":  {"anchor": "the long red cape over the whole back"}, "right": {}, "left": {}},
  "renders": []}
 ```
 
@@ -214,8 +222,8 @@ python $SKILL/scripts/generate.py --views $PROJ/views --out $PROJ/frames/walk \
 # 4. quality gate — edge cropping, empty/black frames, backdrop purity, cross-view scale
 python $SKILL/scripts/qc.py frames $PROJ/frames/walk --key auto --action walk
 
-# 5. mirror one side instead of rendering both
-python $SKILL/scripts/mirror.py $PROJ/frames/walk/right $PROJ/frames/walk/left
+# 5. review matching beats locally, preserving both real profiles
+python $SKILL/scripts/review.py $PROJ/frames/walk
 
 # 6. renumber frames + write manifests
 python $SKILL/scripts/manifest.py $PROJ/frames/walk --dirs front,back,left,right
@@ -300,7 +308,7 @@ skill — one command, and the board still holds what was tried.
 - **Everything shared lives in one file.** Seed, frames, key, coverage, limits and the beats come from
   the storyboard, not from four sets of flags — and the cross-view gate fails the batch when the
   directions end up at different scales, instead of leaving it for the turn animation to reveal.
-- **Never render both sides** — mirror one, so the two directions cannot desync.
+- **Preserve both profiles.** Only mirror a symmetric character with symmetric motion and effects.
 - **`length % 17 == 5`** — 5, 22, 39, 56, 73, 90, 107, 124. 56 = two full strides at 24 fps.
 - **H3 drops negations.** "no third sword" produces more swords — phrase positively.
 - **The reference beats the prompt.** If they disagree, fix the reference, not the wording.

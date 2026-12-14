@@ -70,13 +70,9 @@ KEY_WORDS = {"green": "chroma green", "magenta": "magenta", "cyan": "cyan"}
 
 
 def view_image(views_dir: str, view: str) -> str | None:
-    """Find the reference PNG for a view. 'left' is allowed to fall back to
-    'right' — they are mirror images and generating both is wasted compute."""
-    for name in (view, "right" if view == "left" else view):
-        p = os.path.join(views_dir, f"{name}.png")
-        if os.path.exists(p):
-            return p
-    return None
+    """Never condition a left-facing prompt on an unflipped right-facing PNG."""
+    path = os.path.join(views_dir, f"{view}.png")
+    return path if os.path.isfile(path) else None
 
 
 def parse_anchors(specs: list[str] | None, views: list[str]) -> dict[str, str]:
@@ -106,9 +102,8 @@ def parse_anchors(specs: list[str] | None, views: list[str]) -> dict[str, str]:
 def cross_view_notes(results: dict) -> tuple[list[str], list[str]]:
     """Do the directions agree that this is the same character at the same size?
 
-    Rhythm cannot be measured from a still — that is the storyboard's job (same
-    beats, same seed, same frames). What *can* be measured is the thing a
-    drifting batch gets wrong first: each view ends up at a different scale,
+    qc.rhythm_notes handles temporal evidence separately. Here, compare the
+    first thing that often drifts: each view ends up at a different scale,
     because H3 framed the figure differently per call. Then the sprite sheet
     pops when the character turns, and it looks like a design error rather than
     a pipeline one.
@@ -136,7 +131,7 @@ def cross_view_notes(results: dict) -> tuple[list[str], list[str]]:
             notes.append(f"view scale spread {spread * 100:.0f}% ({detail}) — "
                          f"small, but check the turn for a pop")
     if counts and len(set(counts.values())) > 1:
-        notes.append("frame counts differ per view "
+        fails.append("frame counts differ per view "
                      f"({', '.join(f'{v} {n}' for v, n in counts.items())}) — the "
                      f"views cannot share one timeline; one render was short")
     return fails, notes
@@ -151,7 +146,7 @@ def main() -> int:
                                         "frames, key, coverage and limits from")
     ap.add_argument("--views-wanted",
                     help="which views to render (default: the board's views, or "
-                         "front,back,right; left is mirrored from right by mirror.py)")
+                         "otherwise all available directions)")
     ap.add_argument("--action")
     ap.add_argument("--subject", default="")
     ap.add_argument("--subject-file")
@@ -180,6 +175,8 @@ def main() -> int:
     ap.add_argument("--staged-dir", help="where to write the prepared references "
                                         "(default <out>/_ref)")
     ap.add_argument("--no-qc", action="store_true", help="skip the frame check")
+    ap.add_argument("--lock-loop", action="store_true",
+                    help="also condition the last frame on the reference (loop boards only)")
     ap.add_argument("--no-turbo", action="store_true")
     ap.add_argument("--server", default=h3.DEFAULT_SERVER)
     ap.add_argument("--videos", help="folder for the versioned source clips "
@@ -266,7 +263,15 @@ def main() -> int:
     elif board is not None:
         wanted = list(board["views"])
     else:
-        wanted = ["front", "back", "right"]
+        wanted = [v for v in sb.VIEW_ORDER if view_image(args.views, v)]
+    if not wanted or len(set(wanted)) != len(wanted) or set(wanted) - sb.VALID_VIEWS:
+        ap.error("choose distinct directions from front,back,right,left")
+    if args.lock_loop and (not board or board["kind"] != "loop"):
+        ap.error("--lock-loop requires a loop storyboard")
+    for v in sb.VIEW_ORDER:
+        folder = os.path.join(args.out, v)
+        if os.path.isdir(folder) and any(f.lower().endswith('.png') for f in os.listdir(folder)):
+            ap.error(f"existing frames under {folder}; use a fresh --out to avoid mixing takes")
 
     if board is not None:
         print(f"board    {args.storyboard}  {len(board['beats'])} beats  "
@@ -283,11 +288,10 @@ def main() -> int:
     for v in wanted:
         img = view_image(args.views, v)
         if not img:
-            print(f"skip {v}: no reference png in {args.views}")
-            continue
+            ap.error(f"missing {v}.png in {args.views}; supply a real profile or change --views-wanted")
+        if pr.analyse(img)["empty"]:
+            ap.error(f"empty reference: {img}")
         sources[v] = img
-    if not sources:
-        raise SystemExit("nothing to render")
 
     # ---- key colour: chosen from the reference, not from a habit -----------
     key = pr.choose_key(list(sources.values()),
@@ -304,21 +308,19 @@ def main() -> int:
     # Runs before anything is submitted, because a reference whose front and
     # back are the same picture costs a whole render per view to discover. See
     # references/facing.md — the fix is the reference, not the prompt.
-    if not args.no_facing_check:
-        pair = {v: os.path.join(args.views, f"{v}.png") for v in ("front", "back")}
-        if all(os.path.exists(p) for p in pair.values()):
-            try:
-                import check_facing as cf
-                aud = cf.audit(args.views)
-                print(f"facing   {aud['verdict']}  material_tv {aud['score']:.2f}  "
-                      f"(torso {aud['torso']['material_tv']:.2f}, "
-                      f"head {aud['head']['material_tv']:.2f})")
-                for n in aud["notes"]:
-                    print(f"WARN     {n}")
-            except SystemExit as e:
-                print(f"facing   skipped: {e}")
-        else:
-            print("facing   skipped: needs both front.png and back.png")
+    if not args.no_facing_check and {"front", "back"}.issubset(wanted):
+        try:
+            import check_facing as cf
+            aud = cf.audit(args.views)
+            print(f"facing   {aud['verdict']}  material_tv {aud['score']:.2f}  "
+                  f"(torso {aud['torso']['material_tv']:.2f}, "
+                  f"head {aud['head']['material_tv']:.2f})")
+            for n in aud["notes"]:
+                print(f"WARN     {n}")
+        except SystemExit as e:
+            ap.error(f"facing audit failed: {e}")
+        if aud["verdict"] == "FAIL":
+            ap.error("front/back indistinguishable; fix references or explicitly use --no-facing-check")
 
     # ---- framing: pad so a sword cannot leave the frame --------------------
     cov = cov_req
@@ -375,10 +377,14 @@ def main() -> int:
     # reproducible if the beats that drove it travel with it.
     if board is not None:
         snap = {k: v for k, v in board.items() if not k.startswith("_")}
+        snap.update(subject=subject, frames=frames, seconds=round(seconds, 4), seed=seed,
+                    action=action, views={v: {"anchor": anchors.get(v, "")} for v in wanted})
+        if limits:
+            snap["limits"] = [s.strip() for s in limits.split(",") if s.strip()]
         snap["rendered_at"] = sb._now()
         snap["render"] = {"frames": frames, "seed": seed, "key": key_hex,
                           "coverage": cov, "size": args.size,
-                          "views": sorted(sources), "limits": limits}
+                          "views": sorted(sources), "limits": limits, "lock_loop": args.lock_loop}
         with open(os.path.join(args.out, "storyboard.json"), "w",
                   encoding="utf-8") as f:
             json.dump(snap, f, indent=1, ensure_ascii=False)
@@ -395,6 +401,7 @@ def main() -> int:
         graph = h3.build(
             prompt, pid_name, width=args.size, height=args.size, length=frames,
             seed=seed, steps=args.steps, turbo=not args.no_turbo,
+            last_frame=pid_name if args.lock_loop else None,
             filename_prefix=f"sprite/{os.path.basename(args.out)}_{v}",
         )
         pid = h3.submit(graph, args.server)
@@ -404,7 +411,8 @@ def main() -> int:
     print("         (the reference each job reads is printed above — if the "
           "frames show the wrong character, compare that file first)")
 
-    manifest = {"action": action, "frames": frames, "seed": seed,
+    manifest = {"requested": wanted, "loop": bool(board and board["kind"] == "loop"),
+                "action": action, "frames": frames, "seed": seed,
                 "size": args.size, "key": key_hex, "coverage": cov,
                 "views": {}, "prompts": {}, "videos": {}}
     vdir = None if args.no_archive else vv.videos_dir(args.out, args.videos)
@@ -429,7 +437,7 @@ def main() -> int:
         if video:
             clips[v] = video
         print(f"{v:6s} {status}  frames={n}  -> {d}")
-        if not n:
+        if n != frames or status != "success":
             rc = 1
 
     # What each view's clip ended up being called, for the record in the board:
@@ -465,14 +473,18 @@ def main() -> int:
         results: dict = {}
         try:
             results, hard, notes = qc.report_frames(args.out, key_rgb,
-                                                    sorted(clips) or wanted)
+                                                    wanted, expected=frames, refs=refs,
+                                                    loop=bool(board and board["kind"] == "loop"))
         except SystemExit as e:
             print(f"  skipped: {e}")
-            hard = []
+            hard = [str(e)]
 
         # The per-view gate above says whether each clip is usable. This one
         # says whether the set of clips is one character — the difference that
         # turns four renders into a sprite sheet.
+        for note in notes:
+            if "motion energy offset" in note:
+                print(f"  note  {note}")
         strip_fails, strip_notes = cross_view_notes(results)
         hard += strip_fails
         notes += strip_notes
@@ -482,23 +494,26 @@ def main() -> int:
                 print(f"  FAIL  {h}")
             for n in strip_notes:
                 print(f"  note  {n}")
-        else:
-            print("  cross-view: same scale in every direction")
+        elif len(results) > 1:
+            print("  cross-view: no scale warning")
 
+        if rc:
+            hard.append("incomplete or unsuccessful H3 batch")
         if hard:
+            rc = 1
             verdict = "fail"
             print("\n  Fix before picking frames:")
             for h in hard:
                 print(f"  - {h}")
-            print("  Clipping → re-run with a smaller --coverage (0.42) into a "
-                  "fresh --out. H3 inherits the reference framing; it does not "
-                  "invent margin.")
-            print("  A re-render is 2–4 min per view; picking around a broken "
-                  "clip costs an hour.")
+            print("  Only reduce coverage for clipping; inspect missing frames and identity separately.")
         else:
             verdict = "warn" if notes else "pass"
             print("  clean: nothing clipped, no empty or black frames, "
                   "backdrop is one flat colour")
+
+        with open(os.path.join(args.out, "qc.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(verdict=verdict, failures=hard, notes=notes, views=results),
+                      f, ensure_ascii=False, indent=2)
 
     # ---- fold the result back into the board ------------------------------
     # The board is the project record: which version came from which seed and
@@ -511,9 +526,8 @@ def main() -> int:
         sb.save(board, args.storyboard)
         print(f"board    recorded v{version:02d} ({verdict}) -> {args.storyboard}")
 
-    print("\nnext: put the clips on screen, then mirror the side view "
-          "(mirror.py), then open the studio — the user picks the frames, "
-          "not this script.")
+    if not rc:
+        print("\nnext: compare matching beats and inspect both profiles before picking in Studio.")
     return rc
 
 

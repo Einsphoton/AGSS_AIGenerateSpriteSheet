@@ -67,7 +67,7 @@ LOOP_PRESETS = {"walk", "run", "idle"}
 DEFAULT_INVARIANTS = [
     "identical proportions, colors and costume details in every frame",
     "the camera is locked off for the whole clip",
-    "the weight stays over the feet and a planted foot never slides",
+    "a planted foot stays fixed on the ground until lift-off",
     "every beat lands at its stated second, in every direction",
 ]
 
@@ -104,11 +104,7 @@ def default_kind(action: str) -> str:
 
 
 def default_views() -> dict:
-    return {
-        "front": {},
-        "back": {},
-        "right": {},
-    }
+    return {v: {} for v in VIEW_ORDER}
 
 
 def from_preset(action: str, subject: str = "", frames: int = 56,
@@ -160,7 +156,7 @@ def from_preset(action: str, subject: str = "", frames: int = 56,
 
 def _views_from(views: list[str] | None, anchors: dict[str, str] | None) -> dict:
     out = {}
-    for v in (views or ["front", "back", "right"]):
+    for v in (views or VIEW_ORDER):
         v = v.strip().lower()
         if v not in VALID_VIEWS:
             raise SystemExit(f"unknown view '{v}' — front / back / right / left")
@@ -463,12 +459,20 @@ def check(board: dict) -> tuple[list[str], list[str]]:
     if unknown:
         err.append(f"unknown view(s): {', '.join(unknown)} — "
                    f"front / back / right / left")
-    if "left" in views and "right" in views:
-        warn.append("left and right declared: the side is mirror.py's job, rendering "
-                    "both spends a render to get the same pixels with different jitter")
-    if "left" in views and "right" not in views:
-        warn.append("left without right: generate.py falls back to right.png and "
-                    "mirror.py expects right → left")
+    if "effects" in board:
+        from spatial_fx import validate
+        try:
+            validate(board["effects"])
+        except ValueError as exc:
+            err.append(str(exc))
+    if board.get("fps", FPS) != FPS:
+        err.append("H3 uses 24 fps; change frames to adjust the duration")
+    if ("left" in views) != ("right" in views):
+        warn.append("single profile: mirroring swaps anatomical sides; use both views "
+                    "for asymmetric designs, gestures or effects")
+    if len(views) > 1 and any(re.search(r"\b(near|far) (foot|knee|leg|arm|hand)\b",
+                                        b["motion"], re.I) for b in beats):
+        warn.append("use anatomical right/left in shared motion; near/far belongs in see")
     for v in views:
         anchor = str((board["views"].get(v) or {}).get("anchor") or "")
         if NEGATION_RE.search(anchor):
@@ -586,9 +590,9 @@ def plan(board: dict, board_path: str = "BOARD.json", views_dir: str = "views",
               f"python scripts/generate.py --views {views_dir} --out {out} \\",
               f"  --storyboard {board_path} --views-wanted {views}",
               "",
-              f"# {n + 1}) mirror the side, then renumber",
-              f"python scripts/mirror.py {out}/right {out}/left",
-              f"python scripts/manifest.py {out} --dirs front,back,left,right",
+              f"# {n + 1}) review matching beats locally; preserve real profiles",
+              f"python scripts/review.py {out}",
+              f"python scripts/manifest.py {out} --dirs {views}",
               "",
               f"# {n + 2}) the studio",
               f"python scripts/serve.py --root . --frames {out} --cmp 1x4 --open"]
@@ -645,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--key", default="auto")
         p.add_argument("--coverage", default="auto")
         p.add_argument("--limits")
-        p.add_argument("--views", default="front,back,right")
+        p.add_argument("--views", default=",".join(VIEW_ORDER))
         p.add_argument("--anchor", action="append",
                        help="view=text: what the camera sees in that view")
         p.add_argument("--kind", choices=KINDS)

@@ -1,6 +1,6 @@
 """Mirror a frame sequence horizontally — how you get the 'left' view for free.
 
-Render only the right-facing profile, then mirror it. The two directions then
+Only for symmetric designs, motions and effects. Never overwrite real profiles. The two directions then
 share *every* pixel of jitter, so they can never desync. Generating both sides
 independently costs a full render and still leaves a 1-frame phase difference.
 
@@ -27,6 +27,8 @@ def main() -> int:
     files = sorted(f for f in os.listdir(args.src) if f.lower().endswith(args.suffix))
     if not files:
         raise SystemExit(f"no *{args.suffix} in {args.src}")
+    if os.path.isdir(args.dst) and os.listdir(args.dst):
+        ap.error("destination must be empty; preserve the existing profile")
     os.makedirs(args.dst, exist_ok=True)
 
     for f in files:
